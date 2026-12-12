@@ -140,7 +140,7 @@ class arguments:
         source = Path(self.args.t2_wifi_source) if self.args.t2_wifi_source else None
         target = Path(self.args.t2_wifi_target) if self.args.t2_wifi_target else Path("/")
         logging.info(f"Staging SSV-safe T2 Wi-Fi firmware for {model} (target={target})")
-        ok, message = t2_wifi_firmware.stage_firmware(model, explicit_source=source, target_root=target)
+        ok, message = t2_wifi_firmware.stage_firmware(model, self.constants.computer, explicit_source=source, target_root=target)
         if ok:
             logging.info(f"- {message}")
         else:

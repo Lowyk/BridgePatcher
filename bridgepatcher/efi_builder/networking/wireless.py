@@ -65,6 +65,12 @@ class BuildWirelessNetworking:
             )
             return
 
+        if not self.constants.custom_model and not self.constants.validate:
+            hardware_ok, hardware_message = t2_wifi_firmware.check_host_hardware(self.model, self.computer)
+            if not hardware_ok:
+                logging.info(f"- Skipping SSV-safe T2 Wi-Fi kexts: {hardware_message}")
+                return
+
         logging.info(f"- Enabling SSV-safe T2 Wi-Fi kexts for {self.model} ({chip}, Tahoe MinKernel 25.0.0)")
         support.BuildSupport(self.model, self.constants, self.config).enable_t2_wifi_kexts()
 

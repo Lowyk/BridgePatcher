@@ -21,6 +21,14 @@ T2_DROPPED_WIFI_PENDING_MODELS: dict[str, tuple[str, str]] = {
     "MacBookAir9,1":  ("BCM4377b", "C-4377__"),
 }
 
+# Maps chip_name -> Broadcom (vendor 0x14E4) PCI device ID of the Wi-Fi card.
+# Used to confirm the running Mac really has the dropped chip before staging firmware
+# or injecting the T2WLAN kexts (see pci_data.broadcom_ids.AppleBCMWLANBusInterfacePCIe).
+T2_DROPPED_WIFI_CHIP_DEVICE_IDS: dict[str, int] = {
+    "BCM4355":  0x43DC,
+    "BCM4377b": 0x4488,
+}
+
 # Maps firmware_subdir -> {filename: (sha256_hex, size_bytes)}
 T2_WIFI_VERIFIED_MANIFESTS: dict[str, dict[str, tuple[str, int]]] = {
     "C-4355__s-C1": {

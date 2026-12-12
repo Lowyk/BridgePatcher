@@ -20,11 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..datasets import t2_wifi_data
-from . import subprocess_wrapper
+from . import subprocess_wrapper, utilities
 
 
 LOCAL_WIFI_FIRMWARE_ROOT = Path("usr/local/share/firmware/wifi")
 SYSTEM_WIFI_FIRMWARE_ROOT = Path("usr/share/firmware/wifi")
+BROADCOM_VENDOR_ID = 0x14E4
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,40 @@ def get_model_wifi_spec(model: str) -> tuple[str, str, bool] | None:
         chip, subdir = t2_wifi_data.T2_DROPPED_WIFI_PENDING_MODELS[model]
         return chip, subdir, False
     return None
+
+
+def check_host_hardware(model: str, computer) -> tuple[bool, str]:
+    """
+    Confirm the running Mac is the hardware the dropped T2 Wi-Fi support is meant for:
+    its real (unspoofed) model is model, it has a T2 chip, and its Wi-Fi card is the
+    expected Broadcom chip. Returns (ok, message).
+
+    Firmware staging writes as root, so it must never act for a different Mac than the
+    one it runs on (for example via --model or a spoofed SMBIOS).
+    """
+    spec = get_model_wifi_spec(model)
+    if spec is None:
+        return False, f"{model} is not a T2 Mac with dropped Tahoe Wi-Fi support."
+    chip, _, _ = spec
+
+    if computer is None or not computer.real_model:
+        return False, "Unable to detect this Mac's model."
+
+    if computer.real_model != model:
+        return False, f"This Mac is a {computer.real_model}, not a {model}; T2 Wi-Fi support for {model} only runs on a {model}."
+
+    if not computer.t2_chip or not utilities.is_t2_mac(computer.real_model):
+        return False, f"No T2 chip detected on this {computer.real_model}."
+
+    expected_device_id = t2_wifi_data.T2_DROPPED_WIFI_CHIP_DEVICE_IDS[chip]
+    wifi = computer.wifi
+    if wifi is None:
+        return False, f"No Wi-Fi card detected; expected {chip} (pci{BROADCOM_VENDOR_ID:x},{expected_device_id:x})."
+    if wifi.vendor_id != BROADCOM_VENDOR_ID or wifi.device_id != expected_device_id:
+        found = f"pci{wifi.vendor_id:x},{wifi.device_id:x}"
+        return False, f"Wi-Fi card {found} is not the expected {chip} (pci{BROADCOM_VENDOR_ID:x},{expected_device_id:x})."
+
+    return True, f"Detected {model} with {chip} (pci{BROADCOM_VENDOR_ID:x},{expected_device_id:x})."
 
 
 def _is_within(child: Path, parent: Path) -> bool:
@@ -312,6 +347,7 @@ def _write_verified_staging_tree(subdir: str, donor_dir: Path, staging_dir: Path
 
 def stage_firmware(
     model: str,
+    computer,
     explicit_source: Path | None = None,
     target_root: Path = Path("/"),
     use_root: bool = True,
@@ -319,6 +355,9 @@ def stage_firmware(
     """
     Stage cryptographically verified donor Wi-Fi firmware for model into
     <target_root>/usr/local/share/firmware/wifi/<subdir>/.
+
+    Only runs when computer (the running Mac) is model with the expected Wi-Fi chip,
+    see check_host_hardware().
     """
     spec = get_model_wifi_spec(model)
     if spec is None:
@@ -331,6 +370,10 @@ def stage_firmware(
             f"{model} ({chip}) does not yet have hardware-tested support or verified SHA-256 digests "
             f"in T2WLANHashstore.kext (see https://github.com/bridgepatcher/BridgePatcher/issues/1020).",
         )
+
+    hardware_ok, hardware_message = check_host_hardware(model, computer)
+    if not hardware_ok:
+        return False, f"Refusing to stage {chip} firmware: {hardware_message}"
 
     resolved_target = resolve_target_root(target_root)
     dest_root = resolved_target / LOCAL_WIFI_FIRMWARE_ROOT
