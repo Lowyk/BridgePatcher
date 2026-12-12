@@ -187,7 +187,7 @@ reword them freely.
     * work on bug fixes and improvements to the patcher
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
     * work on CI workflows and repository automation
-    * work on kexts: AppleALC, T2TahoeFixup
+    * work on kexts: AppleALC, T2TahoeFixup, T2WLANInjector, T2WLANHashstore
     * work on model detection and hardware data
     * work on macOS installer handling
 <!-- credit-autofix: new contributors are added above this line -->
