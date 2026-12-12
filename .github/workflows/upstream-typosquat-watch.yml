@@ -108,7 +108,7 @@ jobs:
           # OpenCore-Legacy-Patcher-T2 (this project's former name) imitates Dortania's too
           REPO_NAMES: "OpenCore-Legacy-Patcher OpenCore-Legacy-Patcher-T2"
           # Owners / repos (owner/name) that are never listed
-          ALLOWLIST_OWNERS: "bridgepatcher albert-steinhof"
+          ALLOWLIST_OWNERS: "bridgepatcher albert-steinhof cook0001"
           ALLOWLIST_REPOS: ""
           # Former names of this project: repos that still use one in their name are listed
           # too, whether they're GitHub forks (of upstream or of this project) or not
