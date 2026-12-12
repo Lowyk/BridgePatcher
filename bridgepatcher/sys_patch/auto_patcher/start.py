@@ -114,7 +114,6 @@ class StartAutomaticPatching:
                     "OpenCore Updated",
                     f"OpenCore was updated to {self.constants.patcher_version} automatically. "
                     "Restart your Mac for the update to take effect. "
-                    "You can turn this off in Settings > App."
                 )
             elif automatic.opencore_failed:
                 notifications.post(
