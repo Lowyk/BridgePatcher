@@ -189,6 +189,7 @@ reword them freely.
     * work on CI workflows and repository automation
     * work on kexts: AppleALC, T2TahoeFixup
     * work on model detection and hardware data
+    * work on macOS installer handling
 <!-- credit-autofix: new contributors are added above this line -->
 
 ### Dortania's OpenCore Legacy Patcher
