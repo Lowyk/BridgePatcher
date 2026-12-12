@@ -2,6 +2,7 @@
 ## 4.0.0.2001000 - 4.0.0 beta 1
 This release:
 - 
+
 ## 4.0.0.2000104 - 4.0.0 pre-beta RC 5 for beta 1
 This release:
 - stops adding the agdpmod boot-arg on T2 Macs unless SMBIOS spoofing is turned on. T2 Macs keep their own board ID, so macOS 26 Tahoe's AppleGraphicsDevicePolicy already applies Apple's own display policy to each of them. agdpmod=vit9696 turned that policy off, which broke the iMac Pro's (iMacPro1,1) display setup, and agdpmod=pikera hid the board ID, which skipped the 5K display setup on the iMac20,1 and iMac20,2. The other T2 Macs have no special policy, so nothing changes for them. With SMBIOS spoofing turned on, agdpmod is still picked the same way as before. Fix by [cook0001](https://github.com/cook0001) ([#1019](https://github.com/bridgepatcher/BridgePatcher/pull/1019))
