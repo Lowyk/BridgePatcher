@@ -18,7 +18,7 @@ This release:
 - fixes a crash in the macOS installer download, where the window could close itself while it was still in use. Fix by [cook0001](https://github.com/cook0001) ([#1032](https://github.com/bridgepatcher/BridgePatcher/pull/1032))
 - fixes the free space check before extracting InstallAssistant.pkg. It compared against a few bytes instead of the package's real size, so it never stopped an extraction for lack of space. If the check itself fails, BridgePatcher now stops only the extraction instead of quitting. Fix by [cook0001](https://github.com/cook0001) ([#1032](https://github.com/bridgepatcher/BridgePatcher/pull/1032))
 
-The README now says that BridgePatcher is in beta, and that on the MacBook Air 2018 and 2019 only Tahoe is supported, not Sequoia.
+There's a caveat: in place upgrades are still not working yet according to reports.
 
 ## 4.0.0.2000104 - 4.0.0 pre-beta RC 5 for beta 1
 This release:
