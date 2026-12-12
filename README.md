@@ -73,7 +73,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
-- [X] GPU accelaration/WiFi
+- [] GPU accelaration/WiFi - on most unsupported T2 Macs it works, but on some of them it doesn't
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 
