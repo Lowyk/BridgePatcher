@@ -1,4 +1,8 @@
 <div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="payloads/Resources/AppIcons/OC-Patcher-Dark.png">
+    <img src="payloads/Resources/AppIcons/OC-Patcher.png" alt="BridgePatcher logo" width="160">
+  </picture>
   <h1>BridgePatcher</h1>
   <p><b>Developed & Maintained by <a href="https://github.com/albert-steinhof">albert-steinhof (Albert Steinhof)</a> in the <a href="https://github.com/bridgepatcher">bridgepatcher</a> organization, with community contributions</b></p>
   <p><i>Restoring full graphics acceleration, Broadcom Wi-Fi, audio routing, and also T1/T2 security chip on macOS 26 Tahoe & macOS 15 Sequoia</i></p>
