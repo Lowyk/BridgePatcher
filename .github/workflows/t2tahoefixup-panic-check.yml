@@ -7,15 +7,13 @@ name: Check T2TahoeFixup for kernel panic risks
 # wrong process can fail Cryptex checks, such as the Safari Cryptex. A real
 # panic can't be reproduced here (hosted runners can't load third-party kexts
 # and aren't T2 Macs), so .github/scripts/check_t2tahoefixup_panics.py checks
-# what leads there, with T2TahoeFixup's own source at the tag of the bundled
+# what leads there - Cryptex or not - with T2TahoeFixup's own source at the tag of the bundled
 # version (github.com/cook0001/T2TahoeFixup). Nothing kernel-side is built or
 # run. See the script for the rules:
 #
 #   scan          macOS 26 on Intel (like T2 Macs): runs the kext's process
 #                 matching on every executable and launchd job of a real
-#                 installation, the Safari and OS Cryptexes included; checks the
-#                 source matches the bundled binary and the AppleSecureBootPolicy
-#                 gate
+#                 installation, the Safari and OS Cryptexes included
 #   source-tests  Linux: the kext's own unit tests with ASan/UBSan, and its own
 #                 fuzzer for the BuildManifest/VFS parser
 #   result        merges both into one result
@@ -42,6 +40,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "payloads/Kexts/T2/T2TahoeFixup-*"
+      - "payloads/Kexts/T2/T2WLANHashstore-*"
       - "bridgepatcher/constants.py"
       - "bridgepatcher/efi_builder/**"
       - ".github/t2tahoefixup-spoof-reviewed.txt"
@@ -52,6 +51,7 @@ on:
     branches: [main]
     paths:
       - "payloads/Kexts/T2/T2TahoeFixup-*"
+      - "payloads/Kexts/T2/T2WLANHashstore-*"
       - "bridgepatcher/constants.py"
       - "bridgepatcher/efi_builder/**"
       - ".github/t2tahoefixup-spoof-reviewed.txt"
@@ -186,7 +186,7 @@ jobs:
               fi
               fuzz="$INPUT_FUZZ"
             fi
-            args+=(--sanitizer-tests --fuzz "$fuzz")
+            args+=(--sanitizer-tests --static-analysis --fuzz "$fuzz")
           fi
           python3 "$script" "${args[@]}" --json "$out/$PART.json"
           echo "rc=$?" >> "$GITHUB_OUTPUT"
@@ -341,7 +341,8 @@ jobs:
               `Updated on every push to \`main\` that touches T2TahoeFixup, the EFI builder or the check, every release and every Monday; closed automatically once everything passes.\n\n` +
               `**Why this matters:** T2TahoeFixup runs inside the kernel. A memory error in its code panics the Mac, and a spoofed board identity (BORD) ` +
               `shown to the wrong process can fail Cryptex checks such as the Safari Cryptex. Hosted runners can't load the kext, so this checks its code ` +
-              `(unit tests with ASan/UBSan, fuzzing) and its process matching against a real macOS 26 installation. A finding is fixed in ` +
+              `(unit tests with ASan/UBSan, fuzzing, the clang static analyzer on all kernel-side code of T2TahoeFixup and T2WLANHashstore), ` +
+              `the boot-args BridgePatcher writes, and its process matching against a real macOS 26 installation. A finding is fixed in ` +
               `[T2TahoeFixup](https://github.com/cook0001/T2TahoeFixup) itself, or, for a reviewed installer process, in \`.github/t2tahoefixup-spoof-reviewed.txt\`.\n\n` +
               `<details><summary>Deutsch</summary>\n\n` +
               `Automatischer Bericht des T2TahoeFixup-Panic-Checks auf ${where}. Wird bei Änderungen an T2TahoeFixup, am EFI-Builder oder am Check, bei jedem Release ` +
