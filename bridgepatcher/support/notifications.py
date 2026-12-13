@@ -5,7 +5,8 @@ notifications.py: Notifications in Notification Center, posted as BridgePatcher
 BridgePatcher: it shows up (and has to be allowed) under Script Editor in System
 Settings > Notifications, so most users never see it. Notifications posted through
 UNUserNotificationCenter belong to BridgePatcher.app instead, and macOS asks the user
-to allow them for BridgePatcher on GUI startup before the first notification is sent.
+to allow them for BridgePatcher: when the GUI starts, or with the first notification
+if that comes first (such as from the auto patcher at login).
 
 prepare() attaches a UNUserNotificationCenterDelegate so notifications remain visible
 while BridgePatcher is in the foreground, and requests permission up front if it has
@@ -49,6 +50,7 @@ _prepare_started = False
 # class can only be registered once per process
 _delegate_class = None
 _delegate = None
+_delegate_failed = False
 _presentation_options = 0
 
 # Avoid immediately popping up the "Open Settings" dialog right after the user
@@ -117,6 +119,23 @@ def _install_delegate(center, global_constants: constants.Constants) -> None:
         center.setDelegate_(_delegate)
 
 
+def _set_up_delegate(center, global_constants: constants.Constants) -> None:
+    """
+    _install_delegate(), without letting a failure stop the notification itself:
+    the delegate only changes how notifications show up while BridgePatcher is in
+    front. Logged once, not again for every notification.
+    """
+    global _delegate_failed
+    if _delegate is not None or _delegate_failed is True:
+        return
+    try:
+        _install_delegate(center, global_constants)
+    except Exception as e:
+        _delegate_failed = True
+        logging.error(f"- Failed to set up notifications while {global_constants.patcher_name} is in front: {e}")
+        logging.exception("Stack Trace:")
+
+
 def prepare(global_constants: constants.Constants) -> None:
     """
     Set up foreground notification presentation and request notification
@@ -132,11 +151,11 @@ def prepare(global_constants: constants.Constants) -> None:
         )
 
         center = UNUserNotificationCenter.currentNotificationCenter()
-        _install_delegate(center, global_constants)
     except Exception as e:
         logging.error(f"- Failed to initialize UNUserNotificationCenter: {e}")
         logging.exception("Stack Trace:")
         return
+    _set_up_delegate(center, global_constants)
 
     with _prepare_lock:
         if _prepare_started:
@@ -338,8 +357,8 @@ def _post_user_notification(global_constants: constants.Constants, title: str, m
     )
 
     center = UNUserNotificationCenter.currentNotificationCenter()
-    if global_constants.gui_mode is True and _delegate is None:
-        _install_delegate(center, global_constants)
+    if global_constants.gui_mode is True:
+        _set_up_delegate(center, global_constants)
 
     status = _authorization_status(center)
     if status is None:
