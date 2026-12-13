@@ -110,9 +110,13 @@ SANITIZER_RE = re.compile(r"(ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtim
 ANALYZER_RE = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):\d+: warning: (?P<message>.*) \[(?P<checker>[\w.\-]+)\]$", re.MULTILINE)
 # Checkers whose findings can crash kernel code. deadcode.* and optin.* aren't panics.
 PANIC_CHECKERS = ("core.", "cplusplus.", "unix.", "osx.", "security.")
-# Extra analyzer checkers for exploitable flaws that don't have to panic
-SECURITY_CHECKERS = ("security,alpha.security.ArrayBoundV2,alpha.security.ReturnPtrRange,"
-                     "alpha.unix.cstring.OutOfBounds,alpha.unix.cstring.BufferOverlap")
+# Extra analyzer checkers for exploitable flaws that don't have to panic. Their
+# names differ between clang versions (ArrayBoundV2 left alpha as
+# security.ArrayBound), so only the ones the installed clang has are used.
+SECURITY_CHECKERS = (
+    "security", "security.ArrayBound", "alpha.security.ArrayBoundV2", "alpha.security.ReturnPtrRange",
+    "alpha.unix.cstring.OutOfBounds", "alpha.unix.cstring.BufferOverlap",
+)
 # Rules whose findings are possible security issues: only reported privately
 SECURITY_RULES = ("memory-error", "fuzz-crash", "static-analyzer", "security-analyzer")
 KEXT_EXTRA_CXXFLAGS = ["-std=c++17", "-fapple-kext", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
@@ -385,6 +389,18 @@ class TreeCheck:
         ).stdout
         return shlex.split(output.strip())
 
+    @staticmethod
+    def available_checkers(wanted: tuple) -> list:
+        cc = shutil.which("clang")
+        if not cc:
+            raise RuntimeError("the static analyzer needs clang")
+        names = set()
+        for option in ("-analyzer-checker-help", "-analyzer-checker-help-alpha"):
+            result = subprocess.run([cc, "-cc1", option], capture_output=True, text=True, timeout=60, check=False)
+            names.update(line.split()[0] for line in result.stdout.splitlines() if line.startswith("  ") and line.split())
+        packages = {name.split(".")[0] for name in names}
+        return [c for c in wanted if c in names or ("." not in c and c in packages)]
+
     def check_static_analysis(self) -> None:
         if not (self.source / "Makefile").is_file():
             raise RuntimeError("the T2TahoeFixup source has no Makefile - can't get its compiler flags")
@@ -403,6 +419,11 @@ class TreeCheck:
         if not files:
             raise RuntimeError("no kernel sources found in the Makefile")
 
+        checkers = self.available_checkers(SECURITY_CHECKERS)
+        if not checkers:
+            raise RuntimeError("the installed clang has none of the security checkers - security-analyzer can't run")
+        self.notes.append(f"security checkers: {', '.join(checkers)}")
+
         for source_file, flags in files:
             if sys.platform == "darwin":
                 target = []
@@ -415,7 +436,7 @@ class TreeCheck:
                 raise RuntimeError("the static analyzer needs clang")
             result = subprocess.run(
                 [cc, *target, "--analyze", "-Xanalyzer", "-analyzer-output=text",
-                 "-Xanalyzer", f"-analyzer-checker={SECURITY_CHECKERS}", "-Os", "-DNDEBUG", *flags,
+                 "-Xanalyzer", f"-analyzer-checker={','.join(checkers)}", "-Os", "-DNDEBUG", *flags,
                  source_file, "-o", os.devnull],
                 cwd=self.source, capture_output=True, text=True, timeout=600, check=False,
             )
