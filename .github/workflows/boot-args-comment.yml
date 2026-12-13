@@ -11,6 +11,10 @@ name: Comment boot-args check result
 # string is escaped before it goes into the comment.
 #
 # A PR with nothing to report gets no comment (an earlier one is updated to ✅).
+# A PR that makes boot-args of more builds longer than 255 characters gets an
+# informational comment: panic screens show them cut off, but the kernel gets
+# all of them, so it can be ignored unless something else is wrong. It never
+# fails the check.
 
 on:
   workflow_run:
@@ -92,6 +96,9 @@ jobs:
             const known = result ? arr(result.known) : [];
             const errors = result ? arr(result.errors) : [];
             const fixed = result ? arr(result.fixed) : [];
+            const notes = result ? arr(result.notes) : [];
+            const newNotes = result ? arr(result.new_notes) : [];
+            const panicLen = result && Number.isFinite(+result.panic_log_length) ? +result.panic_log_length : 255;
             const limit = result && Number.isFinite(+result.limit) ? +result.limit : 1023;
             const budget = result && Number.isFinite(+result.budget) ? +result.budget : null;
             const longest = result && result.longest && typeof result.longest === 'object' ? result.longest : null;
@@ -106,7 +113,7 @@ jobs:
             const existing = comments.find(c => c.body && c.body.includes(MARKER) && c.user && c.user.type === 'Bot' && c.user.login === 'github-actions[bot]');
 
             const total = problems.length + known.length;
-            if (!fatal && !total && !fixed.length && !existing) return;   // nothing to report, never commented
+            if (!fatal && !total && !fixed.length && !newNotes.length && !existing) return;   // nothing to report, never commented
 
             const longestLine = longest ? `\n\nLongest boot-args: ${+longest.length || 0} characters (<code>${esc(longest.subject)}</code>), limit ${limit}` +
               (budget ? `, ${budget} with room for OpenCore's picker hotkeys.` : '.') : '';
@@ -132,6 +139,14 @@ jobs:
               headline = `### 🎉 This PR fixes ${fixed.length} boot-args problem(s) on \`main\``;
               intro = `With this PR (at ${short}), every checked build's boot-args fit.`;
               introDe = `Mit diesem PR (bei ${short}) passen die boot-args aller geprüften Builds.`;
+            } else if (newNotes.length) {
+              headline = `### ℹ️ Boot-args check OK - one note, which you can probably ignore`;
+              intro = `Every checked build's boot-args fit (checked at ${short}). But with this PR, ${newNotes.length} more build(s) have boot-args longer than ${panicLen} characters. ` +
+                `**That is not a problem by itself:** the kernel gets all of them. Only the panic screen prints the first ${panicLen}, so panic photos show the boot-args cut off ` +
+                `(e.g. \`-oas_skip_attestation\` as \`-oas\`), which is easy to mistake for a real truncation. If nothing else is wrong, you can ignore this note.`;
+              introDe = `Die boot-args aller geprüften Builds passen (geprüft bei ${short}). Mit diesem PR haben aber ${newNotes.length} weitere Build(s) boot-args mit mehr als ${panicLen} Zeichen. ` +
+                `**Das ist für sich kein Problem:** Der Kernel bekommt alle; nur der Panic-Bildschirm zeigt die ersten ${panicLen}, daher wirken sie auf Panic-Fotos abgeschnitten. ` +
+                `Wenn sonst nichts falsch ist, kann dieser Hinweis ignoriert werden.`;
             } else {
               headline = `### ✅ Boot-args check OK`;
               intro = `Every checked build's boot-args fit (checked at ${short}). Thanks!`;
@@ -144,6 +159,14 @@ jobs:
             if (fixed.length) body += `\n\n<details><summary>🎉 Fixed by this PR (${fixed.length})</summary>\n\n${rows(fixed)}\n</details>`;
             if (errors.length) body += `\n\n<details><summary>${errors.length} EFI build(s) failed, so their boot-args weren't checked</summary>\n\n| Build | Error |\n|---|---|\n` +
               errors.slice(0, MAX).map(e => `| <code>${esc(e.subject)}</code> | ${esc(e.message)} |`).join('\n') + `\n</details>`;
+            // Notes never fail the check and never create a comment on their own
+            if (notes.length) body += `\n\n<details><summary>ℹ️ Note: ${notes.length} build(s) have boot-args longer than ${panicLen} characters - not a problem</summary>\n\n` +
+              `The kernel gets all of them. Only the panic report prints the first ${panicLen} characters, so panic screens and photos show the boot-args cut off. ` +
+              `That isn't a real truncation: \`sysctl -n kern.bootargs\` on the booted Mac shows the full string. If nothing else is wrong, this can be ignored.\n\n` +
+              `Der Kernel bekommt alle; nur der Panic-Bericht zeigt die ersten ${panicLen} Zeichen, daher wirken sie auf Panic-Fotos abgeschnitten.\n\n` +
+              `| Build | Problem |\n|---|---|\n` +
+              notes.slice(0, MAX).map(n => `| <code>${esc(n.subject)}</code> | ${esc(n.message)} |`).join('\n') +
+              (notes.length > MAX ? `\n\n…and ${notes.length - MAX} more - see the [workflow run](${run.html_url}).` : '') + `\n</details>`;
             body += `\n\n<details><summary>Deutsch</summary>\n\n${introDe}\n\nDieser Kommentar aktualisiert sich bei jedem Push automatisch.\n</details>`;
             body += `\n\n<sub>Updates automatically on every push.</sub>`;
 

@@ -24,6 +24,15 @@ Rules:
   no-hotkey-room  ... longer than 1023 minus the room OpenCore's picker hotkeys
                   need, so a hotkey (e.g. verbose boot) would do nothing
 
+Note (never fails the check):
+  panic-log-cut   boot-args longer than 255 characters. The kernel gets all of
+                  them, but the panic report copies them into a 256-byte buffer
+                  only to print the "Boot args:" line
+                  (panic_display_system_configuration() in xnu
+                  osfmk/i386/AT386/model_dep.c), so panic screens and photos show
+                  them cut off. That is not a real truncation - `sysctl -n
+                  kern.bootargs` on the booted Mac shows the full string.
+
 Builds: every model in model_array.SupportedSMBIOS, once with default settings
 and once with every setting that adds boot-args turned on (verbose, kext debug,
 power button NMI, and the T2 Installer Workaround on T2 Macs) - the longest
@@ -56,6 +65,8 @@ APPLE_BOOT_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 MAX_LENGTH = 1024 - 1
 HOTKEY_ARGS = ["-v", "-no_compat_check", "kcsuffix=release", "slide=0"]
 BUDGET = MAX_LENGTH - sum(len(a) + 1 for a in HOTKEY_ARGS)
+# Size of the buffer the x86_64 panic report prints boot-args from (char buf[256]).
+PANIC_LOG_LENGTH = 256 - 1
 
 PROFILES = {
     "default": {},
@@ -104,7 +115,7 @@ def _worker(root: str, out_path: str) -> None:
             return result
         utilities.truncate_boot_args = _recording_truncate
 
-    problems, errors, lengths = [], [], {}
+    problems, errors, notes, lengths = [], [], [], {}
     checked = 0
     models = [m for m in model_array.SupportedSMBIOS if m in smbios_data.smbios_dictionary]
 
@@ -148,9 +159,16 @@ def _worker(root: str, out_path: str) -> None:
                     f"boot-args are {len(boot_args)} characters, more than the {BUDGET} that leave room for "
                     "OpenCore's picker hotkeys - e.g. verbose boot from the picker would do nothing",
                     rule="no-hotkey-room"))
+            if len(boot_args) > PANIC_LOG_LENGTH:
+                notes.append(_problem(CASE, subject,
+                    f"boot-args are {len(boot_args)} characters; panic screens only print the first "
+                    f"{PANIC_LOG_LENGTH} ('...{boot_args[PANIC_LOG_LENGTH - 20:PANIC_LOG_LENGTH]}'). "
+                    f"The kernel still gets all of them, so this is display only",
+                    rule="panic-log-cut"))
 
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"case": CASE, "checked": checked, "problems": problems, "errors": errors, "lengths": lengths}, f)
+        json.dump({"case": CASE, "checked": checked, "problems": problems, "errors": errors,
+                   "notes": notes, "lengths": lengths}, f)
 
 
 # ----------------------------------------------------------------------------
@@ -158,7 +176,7 @@ def _worker(root: str, out_path: str) -> None:
 # ----------------------------------------------------------------------------
 
 def run_tree(root: Path) -> dict:
-    results = {"cases": {}, "problems": [], "errors": [], "fatal": None, "longest": None}
+    results = {"cases": {}, "problems": [], "errors": [], "notes": [], "fatal": None, "longest": None}
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
         out = tmp.name
     start = time.time()
@@ -184,6 +202,7 @@ def run_tree(root: Path) -> dict:
     results["cases"][CASE] = {"checked": data["checked"], "problems": len(data["problems"]),
                               "errors": len(data["errors"]), "seconds": round(time.time() - start)}
     results["problems"], results["errors"] = data["problems"], data["errors"]
+    results["notes"] = data.get("notes", [])
     if data["lengths"]:
         subject, length = max(data["lengths"].items(), key=lambda item: item[1])
         results["longest"] = {"subject": subject, "length": length}
@@ -213,6 +232,17 @@ def write_summary(path: str, result: dict) -> None:
             lines += [f"| `{p.get('rule')}` | `{p['subject']}` | {p['message']} |" for p in items[:200]]
     if result["errors"]:
         lines += ["", f"{len(result['errors'])} EFI build(s) failed, so their boot-args weren't checked."]
+    if result.get("notes"):
+        lines += ["", (f"<details><summary>ℹ️ Note: {len(result['notes'])} build(s) have boot-args longer than "
+                       f"{PANIC_LOG_LENGTH} characters (doesn't fail the check)</summary>"), "",
+                  ("The kernel gets all of them. Only the panic report prints the first "
+                   f"{PANIC_LOG_LENGTH}, so panic screens and photos show the boot-args cut off. "
+                   "That isn't a real truncation: `sysctl -n kern.bootargs` on the booted Mac shows the full string. "
+                   "If nothing else is wrong, this can be ignored."),
+                  "", "| Build | Length |", "|---|---|"]
+        lines += [f"| `{n['subject']}` | {n['message'].split(' characters')[0].removeprefix('boot-args are ')} |"
+                  for n in result["notes"][:200]]
+        lines += ["", "</details>"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -232,7 +262,7 @@ def main() -> int:
 
     print(f"== Checking {args.root}")
     current = run_tree(Path(args.root).resolve())
-    known_keys, fixed = set(), []
+    known_keys, fixed, known_note_keys = set(), [], set()
     if args.baseline:
         print(f"== Checking baseline {args.baseline}")
         base = run_tree(Path(args.baseline).resolve())
@@ -240,6 +270,7 @@ def main() -> int:
             print(f"baseline could not be checked ({base['fatal']}) - treating every problem as new")
         else:
             known_keys = {_key(p) for p in base["problems"]}
+            known_note_keys = {_key(n) for n in base["notes"]}
             current_keys = {_key(p) for p in current["problems"]}
             if not current["fatal"]:
                 fixed = [p for p in base["problems"] if _key(p) not in current_keys]
@@ -247,8 +278,10 @@ def main() -> int:
     new = [p for p in current["problems"] if _key(p) not in known_keys]
     known = [p for p in current["problems"] if _key(p) in known_keys]
     result = {"fatal": current["fatal"], "cases": current["cases"], "new": new, "known": known,
-              "fixed": fixed, "errors": current["errors"], "longest": current["longest"],
-              "limit": MAX_LENGTH, "budget": BUDGET}
+              "fixed": fixed, "errors": current["errors"], "notes": current["notes"],
+              "new_notes": [n for n in current["notes"] if _key(n) not in known_note_keys],
+              "longest": current["longest"], "limit": MAX_LENGTH, "budget": BUDGET,
+              "panic_log_length": PANIC_LOG_LENGTH}
 
     for p in new:
         print(f"PROBLEM [{p.get('rule')}] {p['subject']}: {p['message']}")
@@ -256,6 +289,9 @@ def main() -> int:
         print(f"already on main [{p.get('rule')}] {p['subject']}: {p['message']}")
     for e in current["errors"][:50]:
         print(f"could not check {e['subject']}: {e['message']}")
+    if current["notes"]:
+        print(f"note: {len(current['notes'])} build(s) have boot-args over {PANIC_LOG_LENGTH} characters "
+              "(panic screens show them cut off; the kernel gets all of them)")
     if current["longest"]:
         print(f"longest boot-args: {current['longest']['length']} ({current['longest']['subject']})")
 

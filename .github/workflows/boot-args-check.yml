@@ -30,6 +30,13 @@ name: Check boot-args length
 #   too many boot-args on main"). It is opened when problems are found, updated
 #   on every run and closed automatically once everything passes. A check that
 #   can't run at all is reported too.
+#
+# Note (never fails the check): builds whose boot-args are longer than 255
+# characters. The kernel gets all of them, but the x86_64 panic report prints
+# only the first 255, so panic photos show them cut off - easy to mistake for a
+# real truncation. Kept in a separate, informational issue ("Boot-args check
+# (info): ...") that says it can be ignored; closing it by hand is fine, it only
+# reopens when more builds go over. PRs that add such builds get a comment.
 
 on:
   # No `paths` filter for PRs: with one, PRs that don't touch the builder get
@@ -293,4 +300,81 @@ jobs:
               }
             } else {
               await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            }
+
+      # Separate, informational issue for boot-args longer than the panic report
+      # prints. Never a failure: the kernel gets all of them.
+      - name: Update panic-log note issue
+        if: always()
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- boot-args-panic-log-note -->';
+            const TITLE = 'Boot-args check (info): panic screens show the boot-args of some builds cut off';
+            const MAX = 150;
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const short = context.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const where = context.eventName === 'release' ? `release \`${context.payload.release.tag_name}\` (${short})` : `\`main\` (at ${short})`;
+
+            if (fs.existsSync(`${dir}/skipped`)) return;
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            if (!result || result.fatal) return;   // the main issue reports a check that couldn't run
+            const notes = Array.isArray(result.notes) ? result.notes : [];
+            const panicLen = Number.isFinite(+result.panic_log_length) ? +result.panic_log_length : 255;
+            const esc = s => String(s).replace(/[|`<>\[\]]/g, c => ({ '|': '\\|', '`': "'", '<': '&lt;', '>': '&gt;', '[': '\\[', ']': '\\]' }[c])).replace(/@/g, '@​').slice(0, 600);
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!notes.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ ${where}: no build has boot-args longer than ${panicLen} characters any more ([run](${runUrl})). Closing.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            let body =
+              `${MARKER}\n` +
+              `> [!NOTE]\n> **This is information, not a bug.** If nothing else is wrong, you can ignore it or close it - ` +
+              `it reopens on its own only if a build that was fine gets over the limit.\n\n` +
+              `Automatic note of the boot-args check on ${where}, [run](${runUrl}).\n\n` +
+              `${notes.length} build(s) have boot-args longer than ${panicLen} characters. The kernel gets all of them ` +
+              `(its buffer holds ${Number.isFinite(+result.limit) ? +result.limit : 1023}). Only the panic report copies them into a 256-byte buffer to print the ` +
+              `\`Boot args:\` line (\`panic_display_system_configuration()\` in xnu \`osfmk/i386/AT386/model_dep.c\`), so panic screens and photos show them cut off - ` +
+              `for example \`-oas_skip_attestation\` as \`-oas\`. That isn't a real truncation: \`sysctl -n kern.bootargs\` on the booted Mac shows the full string. ` +
+              `Real problems (boot-args that don't fit) are reported in a separate issue and fail the check.\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `**Das ist ein Hinweis, kein Fehler.** Wenn sonst nichts falsch ist, kann er ignoriert oder geschlossen werden.\n\n` +
+              `${notes.length} Build(s) haben boot-args mit mehr als ${panicLen} Zeichen. Der Kernel bekommt alle; nur der Panic-Bericht druckt die ersten ${panicLen}, ` +
+              `daher wirken sie auf Panic-Fotos abgeschnitten (z. B. \`-oas_skip_attestation\` als \`-oas\`). \`sysctl -n kern.bootargs\` zeigt den vollständigen Text.\n` +
+              `</details>\n\n` +
+              `| Build | Note |\n|---|---|\n` +
+              notes.slice(0, MAX).map(n => `| \`${esc(n.subject)}\` | ${esc(n.message)} |`).join('\n') +
+              (notes.length > MAX ? `\n\n…and ${notes.length - MAX} more - see the [run log](${runUrl}).` : '') + `\n`;
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${runUrl}).`;
+
+            const subjects = new Set(notes.map(n => n.subject));
+            if (!existing) {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            } else if (existing.state === 'open') {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body });
+            } else {
+              // Closed (fixed, or closed by someone who chose to ignore it): only reopen for
+              // builds that weren't listed when it was closed.
+              const old = existing.body || '';
+              const added = [...subjects].filter(s => !old.includes(`\`${esc(s)}\``));
+              if (added.length) {
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `ℹ️ ${added.length} more build(s) now have boot-args longer than ${panicLen} characters (${short}, [run](${runUrl})). Still not a bug by itself - ignore it if nothing else is wrong.` });
+              } else {
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
+              }
             }
