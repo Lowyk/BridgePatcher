@@ -1,4 +1,8 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2002000 - 4.0.0 beta 2
+This version:
+- fixes an issue where it doesn't ask for permissions for notifications upon startup and asked for them instead when it sent one
+
 ## 4.0.0.2001000 - 4.0.0 beta 1
 This is the first beta of BridgePatcher 4.0.0. It brings back Wi-Fi on macOS 26 Tahoe for the MacBook Air 2018 and 2019 without touching the system volume, fixes macOS updates through Software Update and the iMac Pro hanging at boot, fixes the internal speakers on more Macs from before 2012, and fixes a crash in the macOS installer download. These fixes are by [cook0001](https://github.com/cook0001).
 
