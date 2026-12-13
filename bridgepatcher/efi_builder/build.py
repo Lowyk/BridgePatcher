@@ -485,6 +485,17 @@ class BuildOpenCore:
                 logging.info("- Removing cryptex=0 boot-arg")
                 boot_args_key["boot-args"] = " ".join(a for a in current_boot_args.split() if a != "cryptex=0")
 
+            # Too many boot-args don't fit the kernel's boot-args buffer and get cut off
+            # mid-argument. Drop whole arguments instead and say which ones.
+            # .github/scripts/check_boot_args.py fails CI for any build that gets here.
+            if "boot-args" in boot_args_key:
+                truncated, dropped = utilities.truncate_boot_args(boot_args_key["boot-args"])
+                if dropped:
+                    logging.warning(f"- boot-args are {len(boot_args_key['boot-args'])} characters, "
+                                    f"more than the {utilities.BOOT_ARGS_BUDGET} that fit safely")
+                    logging.warning(f"- Dropping: {' '.join(dropped)}")
+                    boot_args_key["boot-args"] = truncated
+
             support.BuildSupport(self.model, self.constants, self.config).cleanup()
             self._save_config()
         except Exception as e:
