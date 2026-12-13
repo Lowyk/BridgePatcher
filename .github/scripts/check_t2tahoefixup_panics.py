@@ -51,10 +51,22 @@ Checks, each turned on by its own option:
                             the kernel-side sources of T2TahoeFixup and the Wi-Fi
                             kext T2WLANHashstore - the code the host tests can't run
 
+    security-analyzer       the analyzer's security checkers (security.*, and the
+                            out-of-bounds/overlap checkers in SECURITY_CHECKERS)
+                            find nothing an attacker could exploit, panic or not
+
   --fuzz SECONDS  (needs clang with libFuzzer, i.e. Linux)
     fuzz-crash              T2TahoeFixup's own fuzzer for the BuildManifest and
                             VFS path parser finds no crash. This code parses
                             files from disk inside the kernel.
+
+Possible security issues (SECURITY_RULES: memory errors, fuzz crashes and
+analyzer findings) are never written to the log, --json or --summary in
+detail, because SECURITY.md asks for private disclosure and logs and artifacts
+of a public repository are public. They appear there only as a numbered
+"possible security issue" without file, line or description. The details go to
+--private-json alone, which the workflow turns into a private draft security
+advisory and never uploads.
 
 With --baseline (the base branch of a PR), problems that already exist there are
 "known" and only new ones count; problems the baseline has and --root doesn't
@@ -63,7 +75,7 @@ are "fixed". --merge combines the result files of several runs.
 Usage:
   check_t2tahoefixup_panics.py --root DIR --source DIR [--baseline DIR
       --baseline-source DIR] [--scan DIR ...] [--sanitizer-tests] [--fuzz N]
-      --json OUT [--summary OUT.md]
+      [--private-json OUT] --json OUT [--summary OUT.md]
   check_t2tahoefixup_panics.py --merge A.json B.json ... --json OUT [--summary OUT.md]
 
 Exit code: 0 = OK, 1 = new problems, 2 = the check itself could not run.
@@ -98,6 +110,11 @@ SANITIZER_RE = re.compile(r"(ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtim
 ANALYZER_RE = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):\d+: warning: (?P<message>.*) \[(?P<checker>[\w.\-]+)\]$", re.MULTILINE)
 # Checkers whose findings can crash kernel code. deadcode.* and optin.* aren't panics.
 PANIC_CHECKERS = ("core.", "cplusplus.", "unix.", "osx.", "security.")
+# Extra analyzer checkers for exploitable flaws that don't have to panic
+SECURITY_CHECKERS = ("security,alpha.security.ArrayBoundV2,alpha.security.ReturnPtrRange,"
+                     "alpha.unix.cstring.OutOfBounds,alpha.unix.cstring.BufferOverlap")
+# Rules whose findings are possible security issues: only reported privately
+SECURITY_RULES = ("memory-error", "fuzz-crash", "static-analyzer", "security-analyzer")
 KEXT_EXTRA_CXXFLAGS = ["-std=c++17", "-fapple-kext", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
 OUTPUT_TAIL = 1500
@@ -397,17 +414,21 @@ class TreeCheck:
             if not cc:
                 raise RuntimeError("the static analyzer needs clang")
             result = subprocess.run(
-                [cc, *target, "--analyze", "-Xanalyzer", "-analyzer-output=text", "-Os", "-DNDEBUG", *flags,
+                [cc, *target, "--analyze", "-Xanalyzer", "-analyzer-output=text",
+                 "-Xanalyzer", f"-analyzer-checker={SECURITY_CHECKERS}", "-Os", "-DNDEBUG", *flags,
                  source_file, "-o", os.devnull],
                 cwd=self.source, capture_output=True, text=True, timeout=600, check=False,
             )
             if result.returncode != 0:
                 raise RuntimeError(f"the static analyzer couldn't analyze {source_file}: {tail(result.stderr)}")
             for match in ANALYZER_RE.finditer(result.stderr):
-                if not match["checker"].startswith(PANIC_CHECKERS):
-                    continue
-                self.report("static-analyzer", f"{self.subject} {match['file']}:{match['line']}",
-                            f"[{match['checker']}] {match['message']} - in kernel code this can panic the Mac")
+                where = f"{self.subject} {match['file']}:{match['line']}"
+                if match["checker"].startswith(("security.", "alpha.")):
+                    self.report("security-analyzer", where,
+                                f"[{match['checker']}] {match['message']} - kernel code an attacker could exploit")
+                elif match["checker"].startswith(PANIC_CHECKERS):
+                    self.report("static-analyzer", where,
+                                f"[{match['checker']}] {match['message']} - in kernel code this can panic the Mac")
         self.notes.append(f"static analyzer: {len(files)} kernel source file(s) analyzed")
 
     # --- --fuzz -------------------------------------------------------------
@@ -439,7 +460,7 @@ class TreeCheck:
                         f"the fuzzer crashed the parser in {seconds}s, which would panic inside the kernel: {tail(result.stderr)}")
 
 
-SOURCE_TEST_RULES = ("memory-error", "unit-tests", "fuzz-crash", "static-analyzer")
+SOURCE_TEST_RULES = ("memory-error", "unit-tests", "fuzz-crash", "static-analyzer", "security-analyzer")
 
 
 def run_tree(root: Path, source: Path, args, scanned: dict, source_tests: bool = True) -> dict:
@@ -479,6 +500,23 @@ def compare(head: dict, base: dict) -> dict:
         "known": [p for p in head["problems"] if _key(p) in base_keys],
         "fixed": [p for p in base["problems"] if _key(p) not in head_keys],
     }
+
+
+def split_security(result: dict) -> tuple:
+    """Public result (security problems replaced by numbered placeholders) and the private details."""
+    private = {key: [p for p in result[key] if p.get("rule") in SECURITY_RULES] for key in ("new", "known", "fixed")}
+    public = dict(result)
+    for key in ("new", "known", "fixed"):
+        kept = [p for p in result[key] if p.get("rule") not in SECURITY_RULES]
+        withheld = [
+            _problem(CASE, f"{result.get('version') and 'T2TahoeFixup ' + result['version'] or 'T2TahoeFixup'} "
+                           f"possible security issue #{number}",
+                     "a possible security issue was found; the details are only reported privately to the maintainers "
+                     "and T2TahoeFixup's author (SECURITY.md)", rule="security")
+            for number in range(1, len(private[key]) + 1)
+        ]
+        public[key] = kept + withheld
+    return public, private
 
 
 def merge(paths: list) -> dict:
@@ -544,6 +582,7 @@ def main() -> int:
     parser.add_argument("--fuzz", type=int, default=0, metavar="SECONDS")
     parser.add_argument("--part", default="check", help="name of this part in merged results")
     parser.add_argument("--merge", nargs="+", metavar="JSON")
+    parser.add_argument("--private-json", help="where the details of possible security issues go (never upload it)")
     parser.add_argument("--json", required=True)
     parser.add_argument("--summary")
     args = parser.parse_args()
@@ -577,6 +616,9 @@ def main() -> int:
                 print(f"baseline could not be checked ({base['fatal']}) - treating every problem as new")
         result = {"case": CASE, "part": args.part, "version": head.get("version"), "fatal": head.get("fatal"),
                   "notes": head["notes"], **compare(head, base)}
+        result, private = split_security(result)
+        if args.private_json:
+            Path(args.private_json).write_text(json.dumps({"version": result["version"], **private}, indent=1), encoding="utf-8")
 
     for problem in result["new"]:
         print(f"::error::[{problem['rule']}] {problem['subject']}: {problem['message'][:600]}")
